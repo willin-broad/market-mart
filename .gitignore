@@ -1,0 +1,43 @@
+# Environment Files
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Python Bytecode & Caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual Environments
+.venv/
+venv/
+ENV/
+env/
+
+# Database Files
+*.sqlite3
+*.db
+test_market.db
+
+# User Uploaded Media
+media/*
+!media/.gitkeep
+
+# Logs
+*.log
+logs/
+
+# Operating System & IDE Files
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+*.tmp

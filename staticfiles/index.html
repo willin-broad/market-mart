@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="MarketMart — Social marketplace with M-Pesa payments and real-time features">
+  <title>MarketMart</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="/app.css">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js"></script>
+</head>
+
+<body>
+
+  <div id="offline-banner" class="offline-banner" style="display:none" role="alert">
+    <span style="display:flex;align-items:center;justify-content:center;gap:0.5rem">
+      <i data-lucide="wifi-off" style="width:16px;height:16px"></i> You are currently offline. Check your network
+      connection.
+    </span>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+  <div id="modal-container"></div>
+
+  <nav class="navbar" id="navbar" style="display:none">
+    <div class="container">
+      <a href="#/" class="navbar-brand" id="nav-brand">
+        <span class="brand-spark"><i data-lucide="zap" style="width:20px;height:20px"></i></span>
+        <span class="brand-text">MarketMart</span>
+      </a>
+      <div class="nav-links" id="nav-links">
+        <button class="nav-link" id="nav-feed" onclick="navigate('feed')"><i data-lucide="newspaper"
+            class="nav-icon"></i> <span>Feed</span></button>
+        <button class="nav-link" id="nav-market" onclick="navigate('market')"><i data-lucide="shopping-bag"
+            class="nav-icon"></i> <span>Market</span></button>
+        <button class="nav-link" id="nav-messages" onclick="navigate('messages')"><i data-lucide="message-square"
+            class="nav-icon"></i> <span>Messages</span></button>
+        <button class="nav-link" id="nav-payments" onclick="navigate('payments')"><i data-lucide="credit-card"
+            class="nav-icon"></i> <span>Payments</span></button>
+        <button class="nav-link" id="nav-users" onclick="navigate('users')"><i data-lucide="users" class="nav-icon"></i>
+          <span>People</span></button>
+        <button class="nav-link" id="nav-favorites" onclick="navigate('favorites')"><i data-lucide="heart" class="nav-icon"></i>
+          <span>Saved</span></button>
+      </div>
+      <div class="nav-controls">
+        <!-- Notification Bell -->
+        <button type="button" class="btn-icon notif-bell" id="notif-bell" onclick="navigate('notifications')"
+                aria-label="Notifications" title="Notifications" style="position:relative">
+          <i data-lucide="bell" style="width:20px;height:20px"></i>
+          <span id="notif-badge" class="notif-badge" style="display:none" aria-live="polite" aria-label="unread notifications"></span>
+        </button>
+        <button type="button" class="btn-icon theme-toggle-btn" id="theme-toggle" onclick="App.toggleTheme()" aria-label="Toggle light/dark theme" title="Toggle theme">
+          <i data-lucide="sun" class="theme-icon-sun" style="width:18px;height:18px"></i>
+          <i data-lucide="moon" class="theme-icon-moon" style="width:18px;height:18px"></i>
+        </button>
+        <div class="nav-user" id="nav-user-area"></div>
+        <button type="button" class="nav-mobile-toggle" id="nav-mobile-toggle" onclick="App.toggleMobileMenu()" aria-label="Toggle navigation menu">
+          <i data-lucide="menu" style="width:22px;height:22px"></i>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main id="app" class="framer-page"></main>
+
+  <script src="/api.js"></script>
+  <script src="/views.js"></script>
+  <script src="/app.js"></script>
+</body>
+
+</html>
