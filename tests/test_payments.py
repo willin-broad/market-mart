@@ -5,7 +5,14 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models.payment import SellerAccount, Transaction, TransactionStatus
+from app.models.payment import (
+    EscrowStatus,
+    PaymentCallbackEvent,
+    SellerAccount,
+    Transaction,
+    TransactionStatus,
+)
+from app.models.payment import Wallet, WalletCredit
 from app.models.marketplace import Product
 
 
@@ -66,6 +73,32 @@ class TestPaymentFormData:
 
 
 class TestSTKPush:
+    def test_stk_push_idempotency_replays_existing_transaction(self, client: TestClient, db: Session, test_user):
+        account, product = _seed_payment_fixtures(db, test_user.id)
+        mock_response = {
+            "CheckoutRequestID": "ws_CO_IDEMPOTENT",
+            "ResponseDescription": "Success. Request accepted for processing",
+        }
+        with patch("app.services.mpesa.initiate_stk_push", new=AsyncMock(return_value=mock_response)):
+            first = client.post("/api/payments/stk", headers={"X-Idempotency-Key": "payment-key-1"}, json={
+                "product_id": product.id,
+                "phone": "254712345678",
+                "amount": "500",
+                "name": "Test Buyer",
+                "email": "buyer@example.com",
+            })
+            second = client.post("/api/payments/stk", headers={"X-Idempotency-Key": "payment-key-1"}, json={
+                "product_id": product.id,
+                "phone": "254712345678",
+                "amount": "500",
+                "name": "Test Buyer",
+                "email": "buyer@example.com",
+            })
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert second.json()["transaction_id"] == first.json()["transaction_id"]
+        assert db.query(Transaction).filter(Transaction.idempotency_key == "payment-key-1").count() == 1
+
     def test_stk_push_rejects_client_amount_mismatch(self, client: TestClient, db: Session, test_user):
         account, product = _seed_payment_fixtures(db, test_user.id)
         response = client.post("/api/payments/stk", json={
@@ -166,6 +199,35 @@ class TestCallback:
         payload = self._callback_payload("ws_CO_SUCCESS", result_code=0)
         r = anon_client.post("/api/payments/callback?token=test-cb-token", json=payload)
         assert r.status_code == 200
+        db.expire_all()
+        updated = db.get(Transaction, txn.id)
+        assert updated.status == TransactionStatus.success
+        assert updated.escrow_status == EscrowStatus.held
+        assert db.query(PaymentCallbackEvent).filter(
+            PaymentCallbackEvent.transaction_id == txn.id
+        ).count() == 1
+
+    def test_duplicate_success_callback_is_idempotent(self, anon_client: TestClient, db: Session, test_user):
+        account, product = _seed_payment_fixtures(db, test_user.id)
+        txn = _make_transaction(db, account.id, product.id, transaction_id="ws_CO_DUPLICATE")
+        payload = self._callback_payload("ws_CO_DUPLICATE", result_code=0)
+        first = anon_client.post("/api/payments/callback?token=test-cb-token", json=payload)
+        second = anon_client.post("/api/payments/callback?token=test-cb-token", json=payload)
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert db.query(PaymentCallbackEvent).filter(
+            PaymentCallbackEvent.transaction_id == txn.id
+        ).count() == 1
+
+    def test_callback_rejects_amount_mismatch(self, anon_client: TestClient, db: Session, test_user):
+        account, product = _seed_payment_fixtures(db, test_user.id)
+        txn = _make_transaction(db, account.id, product.id, transaction_id="ws_CO_AMOUNT")
+        payload = self._callback_payload("ws_CO_AMOUNT", result_code=0)
+        payload["Body"]["stkCallback"]["CallbackMetadata"]["Item"][0]["Value"] = 499
+        r = anon_client.post("/api/payments/callback?token=test-cb-token", json=payload)
+        assert r.status_code == 409
+        db.expire_all()
+        assert db.get(Transaction, txn.id).status == TransactionStatus.pending
 
     def test_callback_cancelled(self, anon_client: TestClient, db: Session, test_user):
         account, product = _seed_payment_fixtures(db, test_user.id)
@@ -244,3 +306,72 @@ class TestSellerAccountAPI:
     def test_get_seller_account_not_found(self, client: TestClient):
         r = client.get("/api/seller/me")
         assert r.status_code == 404
+
+
+class TestEscrowRelease:
+    def test_release_is_atomic_and_repeated_release_is_rejected(
+        self,
+        client: TestClient,
+        db: Session,
+        test_user,
+    ):
+        account, product = _seed_payment_fixtures(db, test_user.id)
+        txn = _make_transaction(
+            db,
+            account.id,
+            product.id,
+            transaction_id="ws_CO_RELEASE",
+        )
+        txn.status = TransactionStatus.success
+        txn.escrow_status = EscrowStatus.held
+        db.commit()
+
+        first = client.post(f"/api/payments/{txn.id}/release")
+        second = client.post(f"/api/payments/{txn.id}/release")
+
+        assert first.status_code == 200
+        assert second.status_code == 400
+        db.expire_all()
+        assert db.get(SellerAccount, account.id).balance == Decimal("500.00")
+        assert db.get(Transaction, txn.id).escrow_status == EscrowStatus.released
+
+
+class TestRefund:
+    def test_repeated_refund_does_not_credit_wallet_twice(
+        self,
+        client: TestClient,
+        db: Session,
+        test_user,
+    ):
+        test_user.is_admin = True
+        db.commit()
+        account, product = _seed_payment_fixtures(db, test_user.id)
+        txn = _make_transaction(
+            db,
+            account.id,
+            product.id,
+            transaction_id="ws_CO_REFUND",
+            buyer_id=test_user.id,
+        )
+        txn.status = TransactionStatus.success
+        txn.escrow_status = EscrowStatus.held
+        db.commit()
+
+        first = client.post(
+            f"/api/admin/transactions/{txn.id}/refund",
+            data={"reason": "Customer requested refund"},
+        )
+        second = client.post(
+            f"/api/admin/transactions/{txn.id}/refund",
+            data={"reason": "Duplicate admin action"},
+        )
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        db.expire_all()
+        wallet = db.query(Wallet).filter(Wallet.user_id == test_user.id).first()
+        assert wallet is not None
+        assert wallet.balance == Decimal("500.00")
+        assert db.query(WalletCredit).filter(
+            WalletCredit.transaction_ref == "ws_CO_REFUND"
+        ).count() == 1

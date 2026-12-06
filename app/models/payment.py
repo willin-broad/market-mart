@@ -50,9 +50,10 @@ class Transaction(Base):
     seller_id: Mapped[int] = mapped_column(ForeignKey("seller_accounts.id", ondelete="CASCADE"), nullable=False)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
     transaction_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True, index=True)
     phone_number: Mapped[str] = mapped_column(String(15), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
-    mpesa_receipt_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    mpesa_receipt_number: Mapped[str | None] = mapped_column(String(50), nullable=True, unique=True)
     status: Mapped[TransactionStatus] = mapped_column(
         SAEnum(TransactionStatus), default=TransactionStatus.pending
     )
@@ -70,17 +71,31 @@ class Transaction(Base):
     product: Mapped["Product"] = relationship("Product", back_populates="transactions")
 
     def update_balance(self, db) -> None:
-        # Credit seller balance on successful payment. Sets escrow to Held.
+        # Deprecated compatibility method: financial state changes are handled atomically by payment workflows.
         if self.status == TransactionStatus.success:
             self.escrow_status = EscrowStatus.held
-            db.commit()
 
     def release_escrow(self, db) -> None:
-        # Release held funds to seller &call when seller confirms delivery.
-        if self.escrow_status == EscrowStatus.held:
-            self.seller.balance += self.amount
-            self.escrow_status = EscrowStatus.released
-            db.commit()
+        if self.status != TransactionStatus.success:
+            raise ValueError("Only successful transactions can release escrow")
+        if self.escrow_status != EscrowStatus.held:
+            raise ValueError("Escrow is not held")
+        self.seller.balance += self.amount
+        self.escrow_status = EscrowStatus.released
+
+
+class PaymentCallbackEvent(Base):
+    __tablename__ = "payment_callback_events"
+
+    id: Mapped[int] = mapped_column(_pk(), primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id", ondelete="CASCADE"), nullable=False, index=True)
+    checkout_request_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    event_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    result_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    result_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mpesa_receipt_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class Wallet(Base):

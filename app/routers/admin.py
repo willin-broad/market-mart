@@ -14,10 +14,16 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import require_login
 from app.models.marketplace import Product
-from app.models.payment import Transaction, TransactionStatus, Wallet, WalletCredit
+from app.models.payment import (
+    EscrowStatus,
+    SellerAccount,
+    Transaction,
+    TransactionStatus,
+    Wallet,
+    WalletCredit,
+)
 from app.models.post import Post
 from app.models.safety import AuditLog, BannedWord
-from app.models.payment import EscrowStatus
 from app.models.user import User
 from app.services.notification import create_notification
 from app.models.notification import NotificationType
@@ -247,7 +253,7 @@ async def admin_refund(
     - Deducts from seller balance if already released.
     - Logs to AuditLog with the required reason field.
     """
-    txn = db.get(Transaction, txn_id)
+    txn = db.query(Transaction).filter(Transaction.id == txn_id).with_for_update().first()
     if not txn:
         raise HTTPException(404, "Transaction not found")
     if txn.escrow_status == EscrowStatus.refunded:
@@ -255,26 +261,44 @@ async def admin_refund(
     if txn.status != TransactionStatus.success:
         raise HTTPException(400, "Can only refund successful transactions")
 
-    txn.escrow_status = EscrowStatus.refunded
-
     if txn.buyer_id is None:
         raise HTTPException(409, "Cannot refund a legacy transaction without a buyer")
-    wallet = db.query(Wallet).filter(Wallet.user_id == txn.buyer_id).first()
+    wallet = db.query(Wallet).filter(Wallet.user_id == txn.buyer_id).with_for_update().first()
     if wallet is None:
         wallet = Wallet(user_id=txn.buyer_id, balance=0)
         db.add(wallet)
         db.flush()
     wallet.balance += txn.amount
+
+    if txn.escrow_status == EscrowStatus.released:
+        seller = db.query(SellerAccount).filter(
+            SellerAccount.id == txn.seller_id
+        ).with_for_update().first()
+        if seller is None:
+            raise HTTPException(409, "Seller account not found")
+        if seller.balance < txn.amount:
+            raise HTTPException(409, "Seller balance is insufficient to process the refund")
+        seller.balance -= txn.amount
+
+    txn.escrow_status = EscrowStatus.refunded
     db.add(WalletCredit(
         wallet_id=wallet.id,
         amount=txn.amount,
         reason=f"Refund for transaction {txn.id}",
         transaction_ref=txn.transaction_id,
     ))
-
+    db.add(AuditLog(
+        admin_id=admin.id,
+        action="refund",
+        target_type="transaction",
+        target_id=txn_id,
+        reason=reason,
+        meta=json.dumps({
+            "amount": str(txn.amount),
+            "receipt": txn.mpesa_receipt_number,
+        }),
+    ))
     db.commit()
-    _audit(db, admin.id, "refund", "transaction", txn_id, reason=reason,
-           meta={"amount": str(txn.amount), "receipt": txn.mpesa_receipt_number})
     logger.info("Admin %s refunded transaction %s. Reason: %s", admin.id, txn_id, reason)
     return {"message": f"Transaction {txn_id} marked as refunded. Reason logged."}
 

@@ -14,6 +14,26 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     buyer_type = sa.BigInteger().with_variant(sa.Integer(), "sqlite")
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        inspector = sa.inspect(bind)
+        transaction_columns = {
+            column["name"] for column in inspector.get_columns("transactions")
+        }
+        with op.batch_alter_table("transactions") as batch_op:
+            if "buyer_id" not in transaction_columns:
+                batch_op.add_column(
+                    sa.Column("buyer_id", buyer_type, nullable=True)
+                )
+            batch_op.create_foreign_key(
+                "fk_transactions_buyer_id_users",
+                "users",
+                ["buyer_id"],
+                ["id"],
+                ondelete="CASCADE",
+            )
+        return
+
     if context.is_offline_mode():
         op.add_column("transactions", sa.Column("buyer_id", buyer_type, nullable=True))
         op.create_foreign_key(
@@ -55,6 +75,25 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        inspector = sa.inspect(bind)
+        foreign_keys = inspector.get_foreign_keys("transactions")
+        with op.batch_alter_table("transactions") as batch_op:
+            if any(
+                foreign_key.get("name") == "fk_transactions_buyer_id_users"
+                for foreign_key in foreign_keys
+            ):
+                batch_op.drop_constraint(
+                    "fk_transactions_buyer_id_users",
+                    type_="foreignkey",
+                )
+            if any(
+                column["name"] == "buyer_id"
+                for column in inspector.get_columns("transactions")
+            ):
+                batch_op.drop_column("buyer_id")
+        return
+
     inspector = sa.inspect(bind)
     foreign_keys = inspector.get_foreign_keys("transactions")
     if any(foreign_key.get("name") == "fk_transactions_buyer_id_users" for foreign_key in foreign_keys):
