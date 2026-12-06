@@ -463,7 +463,7 @@ async def get_wallet(
     current_user: User = Depends(require_login),
     db: Session = Depends(get_db),
 ):
-    """Return buyer wallet balance and recent credit history. All amounts in KES."""
+    #Return buyer wallet balance and recent credit histoy in kes 
     wallet = db.query(Wallet).filter(Wallet.user_id == current_user.id).first()
     if not wallet:
         return {"balance": "0.00", "credits": []}
