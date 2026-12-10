@@ -65,6 +65,26 @@ def create_app() -> FastAPI:
             return JSONResponse({"status": "error", "db": False}, status_code=503)
         return {"status": "ok", "db": True}
 
+    @app.get("/health/workers", tags=["monitoring"])
+    async def worker_health():
+        from app.celery_app import celery_app
+        try:
+            responses = celery_app.control.ping(timeout=1.0)
+        except Exception as exc:
+            logger.warning("Celery worker health check failed: %s", exc)
+            return JSONResponse(
+                {"status": "error", "workers": False},
+                status_code=503,
+            )
+        body = {
+            "status": "ok" if responses else "error",
+            "workers": bool(responses),
+            "worker_count": len(responses),
+        }
+        if not responses:
+            return JSONResponse(body, status_code=503)
+        return body
+
     @app.get("/api/version", tags=["monitoring"])
     async def version():
         return {"version": "3.0.0", "name": "MarketMart"}

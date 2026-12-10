@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     APP_BASE_URL: str
 
     DATABASE_URL: str
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
 
     JWT_EXPIRE_MINUTES: int = 60
     JWT_ALGORITHM: str = "HS256"
@@ -33,6 +35,10 @@ class Settings(BaseSettings):
     MPESA_PASSKEY: str
     MPESA_BASE_URL: str = "https://sandbox.safaricom.co.ke"
     MPESA_CALLBACK_TOKEN: str
+    CELERY_BROKER_URL: str = "redis://localhost:6379/0"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/0"
+    CELERY_TASK_ALWAYS_EAGER: bool = False
+    CELERY_TASK_EAGER_PROPAGATES: bool = False
 
     @field_validator("SECRET_KEY", "DATABASE_URL", "MPESA_CONSUMER_KEY",
                      "MPESA_CONSUMER_SECRET", "MPESA_SHORTCODE", "MPESA_PASSKEY",
